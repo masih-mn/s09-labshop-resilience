@@ -67,9 +67,10 @@ func backoff(attempt int) time.Duration {
 // PayFast is sometimes flaky on the café wifi, so we try a few times.
 func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, card string) ChargeResult {
 	body, _ := json.Marshal(map[string]any{"order_id": orderID, "amount_cents": amountCents, "card": card})
-	
+
 	key := newID() // PayFast requires an Idempotency-Key
 	result := Unavailable
+	unknown := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		code, err := p.post(ctx, key, body)
 		switch {
@@ -77,8 +78,11 @@ func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, ca
 			return Charged
 		case err == nil && code == http.StatusPaymentRequired:
 			return Declined // a real answer, no retry
+		case err != nil && refused(err):
+			result = Unavailable // اتصال برقرار نشده، چیزی فرستاده نشده
 		case err != nil:
 			result = Unknown
+			unknown = true
 		default:
 			result = Unavailable
 		}
@@ -90,6 +94,9 @@ func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, ca
 		wait := backoff(attempt)
 		log.Printf("payfast order=%d attempt=%d result=%s next_wait=%dms", orderID, attempt, describe(code, err), wait.Milliseconds())
 		time.Sleep(wait)
+	}
+	if unknown {
+		return Unknown
 	}
 	return result
 }

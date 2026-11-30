@@ -100,9 +100,12 @@ func outcome(o *order, res ChargeResult) response {
 	case Declined:
 		o.Status = "DECLINED"
 		return problem(http.StatusPaymentRequired, "PAYMENT_DECLINED", "the card was declined", o.ID)
-	default:
+	case Unknown:
+		o.Status = "PAYMENT_UNKNOWN"
+		return problem(http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT", "we could not confirm the payment; do not pay again, check the order status later", o.ID)
+	default: // Unavailable
 		o.Status = "FAILED"
-		return problem(http.StatusBadGateway, "PAYMENT_FAILED", "the payment failed, please try again", o.ID)
+		return problem(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "the payment service is unavailable, please try again", o.ID)
 	}
 }
 
