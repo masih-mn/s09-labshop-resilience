@@ -67,10 +67,10 @@ func backoff(attempt int) time.Duration {
 // PayFast is sometimes flaky on the café wifi, so we try a few times.
 func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, card string) ChargeResult {
 	body, _ := json.Marshal(map[string]any{"order_id": orderID, "amount_cents": amountCents, "card": card})
-
+	
+	key := newID() // PayFast requires an Idempotency-Key
 	result := Unavailable
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		key := newID() // PayFast requires an Idempotency-Key
 		code, err := p.post(ctx, key, body)
 		switch {
 		case err == nil && (code == http.StatusCreated || code == http.StatusOK):
