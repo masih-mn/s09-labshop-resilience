@@ -7,6 +7,7 @@
 لینک Fork: [<لینک گیت‌هاب Fork خودت>](https://github.com/masih-mn/s09-labshop-resilience)
 
 خروجی آخرین `bash chaos.sh` 
+```
 ================ LabShop chaos results ================
 PASS  RES-1  PayFast hung for 8s, the shop answered in 2.8s
 PASS  RES-2  declined: 1 call; 503 x2: paid on attempt 3; waits [146 185 64] ms; 503 forever: 3 attempts in 1.2s
@@ -18,7 +19,8 @@ PASS  RES-7  one event delivered twice: one ticket; messages are acked by the ki
 ....  RES-8  (optional) not done: all five orders waited for the slow PayFast
 =======================================================
 7 of 7 required problems pass
-Service logs: docker compose logs shop   (or kitchen, payfast)
+```
+
 
 
 [<لینک اجرای سبز Actions>](https://github.com/masih-mn/s09-labshop-resilience/actions/runs/46414664602/job/141834161227)
