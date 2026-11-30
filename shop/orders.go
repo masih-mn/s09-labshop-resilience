@@ -48,26 +48,47 @@ func (s *server) createOrder(w http.ResponseWriter, r *http.Request) {
 		problem(http.StatusBadRequest, "VALIDATION_ERROR", "item_id (1-3), qty (1-20) and card are required", 0).write(w)
 		return
 	}
-	// Once we start, finish the order even if the customer hangs up.
+		// Once we start, finish the order even if the customer hangs up.
 	ctx := context.WithoutCancel(r.Context())
 	key := r.Header.Get("Idempotency-Key")
 	hash := requestHash(in)
 
-	// same key as before: send back the first answer
+	// Transaction 1: claim the key and create the order, together.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	if key != "" {
-		prev, found, err := findKey(ctx, s.db, key, opCreateOrder)
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO idempotency_keys (key, operation, request_hash)
+			 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, key, opCreateOrder, hash)
 		if err != nil {
 			internal(w, err)
 			return
 		}
-		if found {
-			replay(prev).write(w)
+		if tag.RowsAffected() == 0 { // the key was used before
+			prev, found, err := findKey(ctx, tx, key, opCreateOrder)
+			if err != nil || !found {
+				internal(w, errors.New("idempotency key vanished"))
+				return
+			}
+			switch {
+			case prev.hash != hash:
+				problem(http.StatusConflict, "IDEMPOTENCY_KEY_REUSED", "this Idempotency-Key was used with a different request", 0).write(w)
+			case prev.code == nil:
+				problem(http.StatusConflict, "REQUEST_IN_PROGRESS", "the first request with this key is still running", 0).write(w)
+			default:
+				replay(prev).write(w)
+			}
 			return
 		}
 	}
 
 	o := order{ItemID: in.ItemID, Qty: in.Qty, AmountCents: price * in.Qty, Status: "PENDING"}
-	err := s.db.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO orders (item_id, qty, amount_cents, card_last4, status)
 		 VALUES ($1, $2, $3, $4, 'PENDING') RETURNING id`,
 		o.ItemID, o.Qty, o.AmountCents, in.Card[len(in.Card)-4:]).Scan(&o.ID)
@@ -75,21 +96,40 @@ func (s *server) createOrder(w http.ResponseWriter, r *http.Request) {
 		internal(w, err)
 		return
 	}
+	if err := tx.Commit(ctx); err != nil {
+		internal(w, err)
+		return
+	}
 
+	// The card is charged OUTSIDE any transaction.
 	res := s.payfast.Charge(ctx, o.ID, o.AmountCents, in.Card)
 	resp := outcome(&o, res)
-	if err := s.setStatus(ctx, s.db, &o); err != nil {
+
+	// Transaction 2: new status + stored answer, together.
+	tx2, err := s.db.Begin(ctx)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	defer tx2.Rollback(ctx)
+	if err := s.setStatus(ctx, tx2, &o); err != nil {
 		internal(w, err)
 		return
 	}
 	if key != "" {
-		if err := saveKey(ctx, s.db, key, opCreateOrder, hash, resp); err != nil {
+		if err := saveKey(ctx, tx2, key, opCreateOrder, resp); err != nil {
 			internal(w, err)
 			return
 		}
 	}
+	if err := tx2.Commit(ctx); err != nil {
+		internal(w, err)
+		return
+	}
 	resp.write(w)
 }
+
+
 
 // outcome turns what PayFast told us into the order's status and our answer.
 func outcome(o *order, res ChargeResult) response {
