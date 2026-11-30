@@ -1,6 +1,7 @@
 package main
 
 import (
+	mrand "math/rand"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -41,6 +42,27 @@ func NewPayFast(base string) *PayFast {
 	return &PayFast{base: base, client: &http.Client{Timeout: time.Duration(ms) * time.Millisecond}}
 }
 
+func retryable(code int, err error) bool {
+	if err != nil {
+		return true
+	}
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// random(0, min(1s, 200ms * 2^(attempt-1)))
+func backoff(attempt int) time.Duration {
+	ceiling := 200 * time.Millisecond << (attempt - 1)
+	if ceiling > time.Second {
+		ceiling = time.Second
+	}
+	return time.Duration(mrand.Int63n(int64(ceiling)))
+}
+
 // Charge charges the card for one order.
 // PayFast is sometimes flaky on the café wifi, so we try a few times.
 func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, card string) ChargeResult {
@@ -54,18 +76,18 @@ func (p *PayFast) Charge(ctx context.Context, orderID int64, amountCents int, ca
 		case err == nil && (code == http.StatusCreated || code == http.StatusOK):
 			return Charged
 		case err == nil && code == http.StatusPaymentRequired:
-			result = Declined
+			return Declined // a real answer, no retry
 		case err != nil:
 			result = Unknown
 		default:
 			result = Unavailable
 		}
 
-		if attempt == maxAttempts {
+		if !retryable(code, err) || attempt == maxAttempts {
 			log.Printf("payfast order=%d attempt=%d result=%s next_wait=none", orderID, attempt, describe(code, err))
 			break
 		}
-		wait := time.Second
+		wait := backoff(attempt)
 		log.Printf("payfast order=%d attempt=%d result=%s next_wait=%dms", orderID, attempt, describe(code, err), wait.Milliseconds())
 		time.Sleep(wait)
 	}
