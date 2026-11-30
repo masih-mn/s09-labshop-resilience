@@ -34,7 +34,11 @@ type PayFast struct {
 }
 
 func NewPayFast(base string) *PayFast {
-	return &PayFast{base: base, client: &http.Client{}}
+	ms, err := strconv.Atoi(env("PAYFAST_TIMEOUT_MS", "800"))
+	if err != nil || ms <= 0 {
+		ms = 800
+	}
+	return &PayFast{base: base, client: &http.Client{Timeout: time.Duration(ms) * time.Millisecond}}
 }
 
 // Charge charges the card for one order.
