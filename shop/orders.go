@@ -155,11 +155,7 @@ func (s *server) setStatus(ctx context.Context, q dbtx, o *order) error {
 		return err
 	}
 	if o.Status == "PAID" {
-		ev := orderPaid(*o)
-		payload, _ := json.Marshal(ev)
-		if err := s.events.Publish(ctx, routingOrderPaid, ev.EventID, payload); err != nil {
-			log.Printf("order=%d could not publish OrderPaid: %v", o.ID, err)
-		}
+		return insertEvent(ctx, q, routingOrderPaid, orderPaid(*o))
 	}
 	return nil
 }
